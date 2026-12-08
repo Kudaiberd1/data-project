@@ -41,7 +41,6 @@ e["mag_type"] = e["mag_type"].str.lower()
 e["place"] = e["place"].str.title()
 e = e[["id", "time", "lat", "lon", "depth_km", "mag", "mag_type", "place", "agency"]]
 
-# ------------------------------------------- same study area for both
 for name, d in (("USGS", u), ("EMSC", e)):
     d["dist_almaty_km"] = haversine(d["lat"], d["lon"], *ALMATY)
 n = (e["dist_almaty_km"] > RADIUS_KM).sum()
@@ -49,10 +48,7 @@ note(f"EMSC: query was a 4.5 degree circle, wider than 500 km; {n} rows outside 
 e = e[e["dist_almaty_km"] <= RADIUS_KM].copy()
 u = u[u["dist_almaty_km"] <= RADIUS_KM].copy()
 
-# -------------------------------------------------- depth problems
-# Agencies write a default depth when depth cannot be solved: 10/33/35 km (USGS, EMSC),
-# 0 km (Kyrgyz network KIS) and 1-2 km (Kazakh network NNC writes 1.0 km for 1,419 events).
-# These are not measurements, so we flag them instead of deleting the event.
+
 FIXED = {0.0, 1.0, 2.0, 10.0, 33.0, 35.0}
 for name, d in (("USGS", u), ("EMSC", e)):
     d["depth_fixed"] = d["depth_km"].round(1).isin(FIXED)
@@ -61,8 +57,6 @@ for name, d in (("USGS", u), ("EMSC", e)):
     note(f"{name}: {bad.sum()} depths outside 0-100 km (impossible for this crustal region) -> depth set to missing")
     d.loc[bad, "depth_km"] = np.nan
 
-# ------------------------------------------------ match the catalogues
-# Same earthquake = origin times within 30 s and epicentres within 100 km.
 u = u.sort_values("time").reset_index(drop=True)
 e = e.sort_values("time").reset_index(drop=True)
 et = e["time"].values.astype("datetime64[ms]").astype("int64")
@@ -88,9 +82,6 @@ only_u = u[u["emsc_row"] < 0]
 only_e = e[~e.index.isin(used)]
 note(f"Matching: {len(only_u)} only in USGS, {len(only_e)} only in EMSC")
 
-# ------------------------------------------------ unified catalogue
-# Rule: USGS values are used when the event is in USGS (all are human-reviewed);
-# EMSC adds the smaller events USGS does not list.
 a = both.assign(source="both", mag_usgs=both["mag"], mag_emsc_=both["mag_emsc"],
                 loc_diff_km=haversine(both["lat"], both["lon"], both["lat_emsc"], both["lon_emsc"]))
 b = only_u.assign(source="usgs_only", mag_usgs=only_u["mag"], mag_emsc_=np.nan, loc_diff_km=np.nan)
@@ -102,7 +93,6 @@ cat = cat.sort_values("time").reset_index(drop=True)
 n = cat.duplicated(["time", "lat", "lon"]).sum(); note(f"Unified: {n} exact duplicates -> removed")
 cat = cat.drop_duplicates(["time", "lat", "lon"])
 
-# magnitude scale family (mww, mwc, mwb ... are all moment magnitude)
 cat["mag_family"] = cat["mag_type"].str[:2].replace({"m": "unspecified", "un": "unspecified"})
 cat["mag_diff"] = cat["mag_usgs"] - cat["mag_emsc"]
 cat["year"] = cat["time"].dt.year
@@ -110,7 +100,6 @@ cat["month"] = cat["time"].dt.strftime("%Y-%m")
 cat["mag_class"] = pd.cut(cat["mag"], [0, 3, 4, 5, 6, 10], right=False,
                           labels=["<3 micro", "3-3.9 minor", "4-4.9 light", "5-5.9 moderate", "6+ strong"])
 
-# ---------------------------------------------------- GeoNames cities
 names = ["geonameid", "name", "asciiname", "alt", "lat", "lon", "fclass", "fcode", "country", "cc2",
          "adm1", "adm2", "adm3", "adm4", "population", "elev", "dem", "tz", "modified"]
 with zipfile.ZipFile(RAW / "geonames_cities5000.zip") as z:
@@ -125,7 +114,6 @@ g = g[["geonameid", "asciiname", "country", "lat", "lon", "population", "dist_al
     columns={"asciiname": "city"}).sort_values("population", ascending=False).reset_index(drop=True)
 note(f"GeoNames: {len(g)} cities kept within {RADIUS_KM + 100} km, total population {g['population'].sum():,}")
 
-# exposure: nearest city and people living within 100 km of each epicentre
 D = haversine(cat["lat"].values[:, None], cat["lon"].values[:, None], g["lat"].values[None, :], g["lon"].values[None, :])
 cat["nearest_city"] = g["city"].values[D.argmin(1)]
 cat["nearest_city_km"] = D.min(1).round(1)
